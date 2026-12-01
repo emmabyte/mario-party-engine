@@ -644,7 +644,12 @@ namespace {
         return true;
     }
 
-    void take_up(uint8_t* rdram, const Snapshot& snap) {
+    // settled: the caller has already let the game's system threads finish (game.settle), before it copied anything
+    // they write.
+    void take_up(uint8_t* rdram, const Snapshot& snap, bool settled = false) {
+        if (!settled && game.settle != nullptr) {
+            game.settle(rdram);
+        }
         // The runtime keeps a native pointer in each of the game's threads (ultramodern's OSThread: its context, 8 bytes
         // at +0x20), which is this copy's and no other's: it stays as this copy has it, in each thread both copies
         // have (the same priority and id, and a pointer there in both).
@@ -884,6 +889,11 @@ Frame netplay::advance(uint8_t* rdram) {
         // A resync: every copy is at the same session frame here, the game anywhere; it goes back to the host's party
         // save, the start of a scene, the processes the save has yet to start put aside first.
         resync_pending = false;
+        // Settled first: the system threads run while it waits, and the live ranges must be copied after they stop,
+        // or a thread's queues and OSThread go back to where they were while the thread itself has moved on.
+        if (game.settle != nullptr) {
+            game.settle(rdram);
+        }
         if (game.before_take_up != nullptr) {
             game.before_take_up(rdram);
         }
@@ -896,7 +906,7 @@ Frame netplay::advance(uint8_t* rdram) {
             uint32_t from = r.start - 0x80000000u, to = r.end - 0x80000000u;
             kept.emplace_back(rdram + from, rdram + to);
         }
-        take_up(rdram, to_resync);
+        take_up(rdram, to_resync, true);
         for (size_t i = 0; i < live.size(); i++) {
             memcpy(rdram + (live[i].start - 0x80000000u), kept[i].data(), kept[i].size());
         }

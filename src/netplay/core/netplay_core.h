@@ -88,6 +88,10 @@ namespace netplay {
         bool (*can_snapshot)(const uint8_t* rdram) = nullptr;
         std::vector<uint8_t> (*extra_state)() = nullptr;
         void (*set_extra_state)(const std::vector<uint8_t>& state) = nullptr;
+        // Before any snapshot is taken up (a resync, a resumed party, a copy joining again): lets what the game's
+        // system threads are still doing with RDRAM the snapshot replaces finish first (the frames being drawn).
+        // Optional.
+        void (*settle)(uint8_t* rdram) = nullptr;
         // Before a snapshot is taken up in the middle of play (a resync), when the game may be anywhere: puts aside
         // whatever it keeps on native stacks that the snapshot's frame (one can_snapshot allowed) wouldn't have.
         // Optional.

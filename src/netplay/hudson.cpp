@@ -328,6 +328,7 @@ bool mp_netplay::fixed_aspect() {
 }
 
 static bool can_snapshot(const uint8_t* rdram);
+static void settle(uint8_t* rdram);
 static void before_take_up(uint8_t* rdram);
 static void after_take_up(uint8_t* rdram);
 static void give_back(uint8_t* rdram, uint8_t ports);
@@ -354,6 +355,7 @@ void mp_netplay::init(const GameSpec& game_spec, const ultramodern::input::callb
     game.can_snapshot = can_snapshot;
     game.before_take_up = before_take_up;
     game.after_take_up = after_take_up;
+    game.settle = settle;
     game.give_back = give_back;
     game.hold_screen = hold_screen;
     game.live_ranges = [](const uint8_t*, std::vector<netplay::Range>& out) {
@@ -710,6 +712,41 @@ namespace {
     }
 }
 
+// Before any take-up: the frames the game has handed the swap chain's thread are drawn first. Each is a message
+// pointing into the graphics' ring of messages, which the snapshot replaces (spec.unhashed), and the thread, its queue
+// and the frame count it keeps are this copy's (spec.excluded): taken up with frames in flight, the thread went on to
+// draw the display list the snapshot had in that place of the ring, half another frame's, and RT64 never finished it
+// (Mario Party 3, one copy in three after a player joined again). The main thread waits on a timer of the runtime's
+// meanwhile, so the runtime runs the swap chain's thread, as it runs one of the game's threads at a time; the queue and
+// the timer are in the main thread's stack, below the sound's (step_audio), which nothing uses then. The system threads
+// move on as it waits, so a resync settles before it copies the RDRAM that stays this copy's (netplay_core.cpp's
+// tick): copied first, their OSThreads and queues went back to before the wait while the threads themselves had moved
+// on, and the graphics' scheduler never woke again.
+namespace {
+    uint32_t frame_sp = 0; // the main thread's stack at the frame's pad read
+}
+
+static void settle(uint8_t* rdram) {
+    if (spec.gfx_in_flight == 0 || frame_sp == 0) {
+        return;
+    }
+    uint32_t queue = (frame_sp - 0x80) & ~7u;
+    uint32_t timer = queue + 0x20;
+    osCreateMesgQueue(rdram, (int32_t)queue, (int32_t)(queue + 0x18), 1);
+    constexpr OSTime TWO_MS = 46875000 / 500; // the count's 46.875 MHz
+    int idle_waits = 0;
+    for (int i = 0; i < 500; i++) {
+        if (MEM_H(0, (int32_t)spec.gfx_in_flight) <= 0) {
+            if (++idle_waits > 1) {
+                return; // a wait more after the last frame is drawn: the thread has done with its message
+            }
+        }
+        osSetTimer(rdram, (int32_t)timer, TWO_MS, 0, (int32_t)queue, 0);
+        osRecvMesg(rdram, (int32_t)queue, NULLPTR, OS_MESG_BLOCK);
+    }
+    fprintf(stderr, "[netplay] the frames being drawn didn't finish before a take-up\n");
+}
+
 static void before_take_up(uint8_t* rdram) {
     for (uint32_t key : mp_prc_started()) {
         if (!is_kept_process(read_word(rdram, key + spec.process_func))) {
@@ -883,6 +920,7 @@ extern "C" void mp_netplay_pad_frame(uint8_t* rdram, recomp_context* ctx) {
         return;
     }
 
+    frame_sp = uint32_t(ctx->r29);
     using Ms = std::chrono::duration<double, std::milli>;
     auto audio_start = std::chrono::steady_clock::now();
     step_audio(rdram, ctx);

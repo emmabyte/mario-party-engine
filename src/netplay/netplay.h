@@ -93,6 +93,11 @@ namespace mp_netplay {
         uint32_t dl_size = 0;
         uint32_t dl_list = 0;
 
+        // The frames handed to the swap chain's thread and not yet drawn (gSwapChainMesgTotal, a half), which a take-up
+        // waits to come to 0: each is a message pointing into the graphics' ring of messages, which the snapshot
+        // replaces, so the thread would draw a display list the snapshot has there in place of its own. 0: no wait.
+        uint32_t gfx_in_flight = 0;
+
         // The scene, as the overlay manager last went to it, for the log.
         uint32_t overlay_now = 0;
 
