@@ -103,7 +103,36 @@ namespace {
     constexpr int MAX_SEND = 24;
     constexpr int HASHES_SENT = 4;
     constexpr size_t MAX_IDENTITY = 800;
-    constexpr size_t MAX_SAVE = 512; // a hello carries it whole
+    constexpr size_t MAX_SAVE = 512;     // a hello carries it whole, compressed: no more than this
+    constexpr size_t MAX_SAVE_RAW = 0x10000; // nor more than this once taken out
+
+    // A save as a hello carries it: compressed with zstd, or nothing for none.
+    std::vector<uint8_t> pack_save(const std::vector<uint8_t>& save) {
+        if (save.empty()) {
+            return {};
+        }
+        std::vector<uint8_t> packed(ZSTD_compressBound(save.size()));
+        size_t n = ZSTD_compress(packed.data(), packed.size(), save.data(), save.size(), 19);
+        packed.resize(ZSTD_isError(n) ? 0 : n);
+        return packed;
+    }
+
+    // The save a hello carried, or nothing if it carried none or it doesn't come out whole.
+    std::vector<uint8_t> unpack_save(const std::vector<uint8_t>& packed) {
+        if (packed.empty()) {
+            return {};
+        }
+        unsigned long long size = ZSTD_getFrameContentSize(packed.data(), packed.size());
+        if (size == ZSTD_CONTENTSIZE_ERROR || size == ZSTD_CONTENTSIZE_UNKNOWN || size > MAX_SAVE_RAW) {
+            return {};
+        }
+        std::vector<uint8_t> save(static_cast<size_t>(size));
+        size_t n = ZSTD_decompress(save.data(), save.size(), packed.data(), packed.size());
+        if (ZSTD_isError(n) || n != save.size()) {
+            return {};
+        }
+        return save;
+    }
     constexpr uint8_t UNASSIGNED = 0xFF; // a guest's player before the host gives it one
     using Inputs = std::array<Pad, MAX_SAMPLES>;
     using Whole = std::array<Inputs, PORTS>; // a frame's inputs, every player's
@@ -267,6 +296,7 @@ namespace {
 
     // The save the session plays from: the host's own, which a guest has from the host's hello.
     std::vector<uint8_t> host_save;
+    std::vector<uint8_t> host_save_packed; // the host's, compressed, as its hellos carry it
 
     // What the session has said, for the player to see when it ends for a reason (Game's show_message).
     std::string said;
@@ -442,9 +472,10 @@ namespace {
         for (size_t i = 0; i < n; i++) {
             w.u8(uint8_t(identity[i]));
         }
-        // The host's save, which the guests play from.
-        w.u16(uint16_t(host_save.size()));
-        for (uint8_t b : host_save) {
+        // The host's save, which the guests play from, compressed (a game's EEPROM is up to 2 KB, more than a
+        // datagram carries beside the rest, and mostly the same few bytes).
+        w.u16(uint16_t(host_save_packed.size()));
+        for (uint8_t b : host_save_packed) {
             w.u8(b);
         }
         // For the round trip: this copy's clock, the other's last and how long ago it came. And the host's delay once it has chosen it.
@@ -1191,9 +1222,9 @@ namespace {
                 theirs.push_back(char(r.u8()));
             }
             uint16_t save_size = r.u16();
-            std::vector<uint8_t> save;
+            std::vector<uint8_t> packed_save;
             for (uint16_t i = 0; i < save_size && r.ok; i++) {
-                save.push_back(r.u8());
+                packed_save.push_back(r.u8());
             }
             uint64_t their_clock = r.u64();
             uint64_t echo = r.u64();
@@ -1299,7 +1330,7 @@ namespace {
                 }
             }
             if (!hosting) {
-                host_save = std::move(save);
+                host_save = unpack_save(packed_save);
                 if (their_delay > 0 && !delay_known) {
                     delay = their_delay;
                     delay_known = true;
@@ -1582,8 +1613,9 @@ namespace {
         identity = game.identity != nullptr ? game.identity() : std::string();
         if (hosting && game.save != nullptr) {
             host_save = game.save();
-            if (host_save.size() > MAX_SAVE) {
-                say("[netplay] the save is %zu bytes, more than a hello carries\n", host_save.size());
+            host_save_packed = pack_save(host_save);
+            if (host_save_packed.size() > MAX_SAVE) {
+                say("[netplay] the save is %zu bytes compressed, more than a hello carries\n", host_save_packed.size());
                 end_session(5);
             }
         }
@@ -2289,6 +2321,7 @@ bool netplay::detail::lobby_begin(const SessionSettings& settings) {
     }
     said.clear();
     host_save.clear();
+    host_save_packed.clear();
     handshaken = delay_known = lobby_started = save_used = record_opened = false;
     lobby_start_wanted = lobby_cancel = local_ready = false;
     for (Seat& seat : roster) {
