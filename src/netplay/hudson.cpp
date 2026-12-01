@@ -491,6 +491,7 @@ extern "C" int mp_netplay_si_read(uint8_t* rdram) {
 namespace {
     int audio_borrowed = 0;    // retraces frames have taken early from the frames after them
     uint32_t tune_bank = 0;    // the bank of a tune the thread started in this frame's retraces
+    uint32_t tune_player = 0;  // and the ALSeqPlayer it gave it to
 
     // While the frame waits for the thread, the queue the thread answers on: in the main thread's stack, below where
     // the frame's pad read starts (its hook runs before the function's own frame is made), which nothing uses then.
@@ -529,22 +530,25 @@ namespace {
         for (int i = owed; i < audio_vis; i++) {
             retrace();
         }
-        for (int extra = 0; extra < 4 && tune_bank != 0 && spec.music_player != 0; extra++) {
-            uint32_t player = read_word(rdram, spec.music_player);
-            if (in_rdram(player, 0x24) && read_word(rdram, player + 0x20) == tune_bank) {
+        for (int extra = 0; extra < 4 && tune_bank != 0; extra++) {
+            uint32_t player = tune_player;
+            if (!in_rdram(player, 0x24) || read_word(rdram, player + 0x20) == tune_bank) {
                 break;
             }
             retrace();
             audio_borrowed++;
         }
         tune_bank = 0;
+        tune_player = 0;
         audio_reply = 0;
     }
 }
 
-// The hook in the sound driver's start of a tune, as it gives the music player its bank.
-extern "C" void mp_netplay_tune_bank(gpr bank) {
+// The hook in the sound driver's start of a tune, as it gives a music player (an ALSeqPlayer, its bank at +0x20 once it
+// has taken it) its bank (alSeqpSetBank's arguments).
+extern "C" void mp_netplay_tune_bank(gpr player, gpr bank) {
     if (netplay::active()) {
+        tune_player = uint32_t(player);
         tune_bank = uint32_t(bank);
     }
 }
@@ -601,18 +605,18 @@ namespace {
     uint32_t loader_sending = 0;
 }
 
-// The hooks in the board's send of a piece to its loader: as it sends it, and once it has.
+// The hooks in the board's send of a piece to its loader: as it sends it, and once it has, with the queue the loader
+// puts finished pieces on.
 extern "C" void mp_netplay_loader_send(gpr piece) {
     loader_sending = netplay::active() ? uint32_t(piece) : 0;
 }
 
-extern "C" void mp_netplay_loader_sent(uint8_t* rdram, recomp_context* ctx) {
+extern "C" void mp_netplay_loader_sent(uint8_t* rdram, recomp_context* ctx, gpr done_queue) {
     uint32_t piece = loader_sending;
     loader_sending = 0;
-    if (piece == 0 || ctx->r2 != 0 || spec.loader_done == 0) {
+    if (piece == 0 || ctx->r2 != 0) {
         return;
     }
-    gpr done_queue = (int32_t)spec.loader_done;
     uint32_t slot = (uint32_t(ctx->r29) - 0x10) & ~3u;
     int32_t waiting = MEM_W(8, done_queue);
     std::vector<int32_t> before;
@@ -675,6 +679,20 @@ static bool can_snapshot(const uint8_t* rdram) {
 // (before_take_up, in the middle of play) and starts them afresh where the save has them waiting (after_take_up, every
 // take-up), on the same function and stack as the game, where they wait at once on the save's queues.
 namespace {
+    // Whether the thread is there: its overlay loaded, if it is in one.
+    bool thread_present(const mp_netplay::SpecThread& t) {
+        if (t.overlay_rom == 0) {
+            return true;
+        }
+        std::vector<uint32_t> loaded = mp_overlays_loaded();
+        for (size_t i = 0; i + 2 < loaded.size(); i += 3) {
+            if (loaded[i + 1] == t.overlay_rom) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     bool has_context(const uint8_t* rdram, uint32_t thread) {
         uint64_t context;
         memcpy(&context, rdram + (thread - 0x80000000u) + 0x20, sizeof(context));
@@ -689,7 +707,7 @@ static void before_take_up(uint8_t* rdram) {
         }
     }
     for (const mp_netplay::SpecThread& t : spec.threads) {
-        if (has_context(rdram, t.thread)) {
+        if (thread_present(t) && has_context(rdram, t.thread)) {
             osDestroyThread(rdram, (int32_t)t.thread);
         }
     }
@@ -697,6 +715,9 @@ static void before_take_up(uint8_t* rdram) {
 
 static void after_take_up(uint8_t* rdram) {
     for (const mp_netplay::SpecThread& t : spec.threads) {
+        if (!thread_present(t)) {
+            continue;
+        }
         uint8_t* context = rdram + (t.thread - 0x80000000u) + 0x20;
         if (read_word(rdram, t.queue) != t.thread) {
             // Not waiting in the save: none of this copy's own, nor the save's (another computer's pointer).
@@ -796,9 +817,14 @@ static void set_computer(uint8_t* rdram, uint8_t ports, bool computer) {
         gpr player = (int32_t)(spec.players + spec.player_size * i);
         uint8_t port = MEM_BU(spec.player_port, player);
         if (port < 4 && (ports & (1u << port)) != 0) {
-            uint16_t flags = MEM_HU(spec.player_flags, player);
             uint16_t bit = uint16_t(1u << spec.player_cpu_bit);
-            MEM_HU(spec.player_flags, player) = uint16_t(computer ? (flags | bit) : (flags & ~bit));
+            if (spec.player_flags_bytes == 1) {
+                uint8_t flags = MEM_BU(spec.player_flags, player);
+                MEM_BU(spec.player_flags, player) = uint8_t(computer ? (flags | bit) : (flags & ~bit));
+            } else {
+                uint16_t flags = MEM_HU(spec.player_flags, player);
+                MEM_HU(spec.player_flags, player) = uint16_t(computer ? (flags | bit) : (flags & ~bit));
+            }
         }
     }
 }

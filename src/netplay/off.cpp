@@ -25,12 +25,12 @@ bool netplay::connected_override(int, bool*) { return false; }
 void netplay::note_connected(int, bool) {}
 
 extern "C" int mp_netplay_si_read(uint8_t*) { return 0; }
-extern "C" void mp_netplay_tune_bank(gpr) {}
+extern "C" void mp_netplay_tune_bank(gpr, gpr) {}
 extern "C" void mp_netplay_audio_got(uint8_t*, gpr) {}
 extern "C" void mp_netplay_audio_wait(uint8_t*) {}
 extern "C" gpr mp_netplay_ai_length(uint8_t*, gpr length) { return length; }
 extern "C" void mp_netplay_loader_send(gpr) {}
-extern "C" void mp_netplay_loader_sent(uint8_t*, recomp_context*) {}
+extern "C" void mp_netplay_loader_sent(uint8_t*, recomp_context*, gpr) {}
 extern "C" int mp_netplay_audio_direct(uint8_t*, recomp_context*) { return 0; }
 extern "C" int mp_netplay_vi_client(uint8_t*, gpr, gpr) { return 0; }
 extern "C" void mp_netplay_pad_frame(uint8_t*, recomp_context*) {}

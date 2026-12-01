@@ -30,6 +30,9 @@ namespace mp_netplay {
     struct SpecThread {
         uint32_t thread, id, entry, stack, queue, priority;
         uint32_t priority_var = 0; // a word the game keeps its priority in, which wins over priority; 0: none
+        // The ROM address of the overlay the thread, its function and its queue are in, which has to be loaded for
+        // them to be there (Mario Party 3 has a board's loader in two overlays); 0: the game's main code and data.
+        uint32_t overlay_rom = 0;
     };
 
     // Where a game keeps what netplay reads and writes, by its symbols' addresses (its syms/). A field left 0 (or
@@ -93,29 +96,28 @@ namespace mp_netplay {
         // The scene, as the overlay manager last went to it, for the log.
         uint32_t overlay_now = 0;
 
-        // The players: each's group and port (the byte at player_port) and flags (the half at player_flags, bit
-        // player_cpu_bit making it a computer player), player_size bytes apart from players.
+        // The players: each's controller port (the byte at player_port) and flags (player_flags_bytes, a half or a
+        // byte, at player_flags, bit player_cpu_bit making it a computer player), player_size bytes apart from players.
         uint32_t players = 0;
         int player_size = 0x30;
         int player_port = 3;
         int player_flags = 6;
+        int player_flags_bytes = 2;
         int player_cpu_bit = 0;
 
         // The sound driver's thread, which netplay hands its retraces: its queue (as the VI handler's clients list
-        // names it, at client_list), the scheduler's queue of sound tasks, the music player (an ALSeqPlayer*, its bank
-        // at +0x20), and the driver's count of retraces, by which it sizes its samples.
+        // names it, at client_list), the scheduler's queue of sound tasks, and the driver's count of retraces, by which
+        // it sizes its samples.
         uint32_t audio_queue = 0;
         uint32_t client_list = 0;
         uint32_t task_queue = 0;
         int task_slot = 0x3C;      // where in the scheduler's sound thread's stack it takes a task
-        uint32_t music_player = 0;
         uint32_t audio_retraces = 0;
         // The samples the driver makes each retrace, for its question of how much sound is queued (ai_length): the
         // lengths it is answered with in turn, by its count of retraces modulo three, in bytes.
         uint32_t ai_lengths[3] = { 0x400, 0x440, 0x440 };
 
-        // A board's background loader, whose finished pieces wait on loader_done, and its threads.
-        uint32_t loader_done = 0;
+        // A board's background loader's threads (its queue of finished pieces is the hooks', mp_netplay_loader_sent).
         std::vector<SpecThread> threads;
 
         // The game's own, beside what hudson.cpp does once a frame before netplay's (a test's), and what it keeps in a
