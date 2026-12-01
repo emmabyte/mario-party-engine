@@ -648,7 +648,9 @@ static int prc_survey_left = 0;
 
 // A snapshot of the game (core/netplay_core.h's Game): safe at a frame where no process has run but those the game
 // keeps for good (spec.kept_processes, each a loop that sleeps a frame at a time, the same on every copy), as for a few
-// frames as each scene starts: every other process's state is all in RDRAM then. What the game keeps outside RDRAM that
+// frames as each scene starts: every other process's state is all in RDRAM then. And only once every one of those has
+// started: one the game starts after boot (Mario Party 2's message windows') is in a save, waiting in its loop, which a
+// copy that takes the save up early (one joining, or resuming a party) would start afresh, a frame behind the others. What the game keeps outside RDRAM that
 // its play reads: the overlays loaded (which code the runtime runs at an address), the EEPROM, and the sound's retraces
 // owed.
 static bool is_kept_process(uint32_t func) {
@@ -660,15 +662,20 @@ static bool can_snapshot(const uint8_t* rdram) {
         return false;
     }
     std::vector<uint32_t> started = mp_prc_started();
+    size_t kept_running = 0;
     int alive = 0;
     for (uint32_t p = read_word(rdram, spec.process_top); p != 0 && alive < 256; p = read_word(rdram, p)) {
         alive++;
-        if (!is_kept_process(read_word(rdram, p + spec.process_func)) &&
-                std::find(started.begin(), started.end(), p) != started.end()) {
-            return false;
+        bool ran = std::find(started.begin(), started.end(), p) != started.end();
+        if (!is_kept_process(read_word(rdram, p + spec.process_func))) {
+            if (ran) {
+                return false;
+            }
+        } else if (ran) {
+            kept_running++;
         }
     }
-    return loader_sending == 0;
+    return kept_running >= spec.kept_processes.size() && loader_sending == 0;
 }
 
 // Before a resync takes up a party save in the middle of play: ends the thread of every process that has started but

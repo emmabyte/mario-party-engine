@@ -84,7 +84,7 @@ namespace mp_netplay {
         int process_base_sp = 0x28;
         int process_func = 0x30;
         // The processes the game keeps for good, idle a frame at a time, by their functions: a snapshot can be taken
-        // with these started, and a take-up leaves their threads as they are.
+        // with these started, and only once each has, and a take-up leaves their threads as they are.
         std::vector<uint32_t> kept_processes;
 
         // The display lists the logic writes each frame, which it only draws: their count (a byte), the commands in

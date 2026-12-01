@@ -652,6 +652,8 @@ namespace {
         auto word = [](const uint8_t* m, size_t at) { uint32_t w; memcpy(&w, m + at, 4); return w; };
         // A thread is known by its own fields, never by what its pointer looks like, since a snapshot can come from any
         // system (Linux's heap is at 0x55.. or 0x7f.., Windows' and macOS's far lower): a priority and an id under 256,
+        // not both 0 (Mario Party 3's strings' ROM address and count, after its heaps' pointers, otherwise passed for a
+        // thread's context, which kept this copy's strings over the save's),
         // one state (stopped, runnable, running or waiting), its queue links nil, -1 or in RDRAM, its stack in RDRAM, and an
         // 8-byte-aligned 64-bit user-space pointer for its context.
         auto in_rdram = [](uint32_t v) { return v >= 0x80000000u && v < 0x80800000u; };
@@ -660,7 +662,8 @@ namespace {
             uint32_t state = word(m, at + 0x10);
             auto one = [](uint32_t v) { return v == 1 || v == 2 || v == 4 || v == 8; };
             uint32_t next = word(m, at), queue = word(m, at + 0x08), hi = word(m, at + 0x24);
-            return word(m, at + 0x04) < 256 && word(m, at + 0x14) < 256 && (one(state & 0xFFFFu) || one(state >> 16)) &&
+            uint32_t priority = word(m, at + 0x04), id = word(m, at + 0x14);
+            return priority < 256 && id < 256 && (priority != 0 || id != 0) && (one(state & 0xFFFFu) || one(state >> 16)) &&
                 link(next) && link(queue) && in_rdram(word(m, at + 0x28)) &&
                 hi >= 1u && hi < 0x00008000u && (word(m, at + 0x20) & 7u) == 0;
         };
