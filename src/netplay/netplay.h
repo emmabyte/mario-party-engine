@@ -116,6 +116,9 @@ namespace mp_netplay {
         // The samples the driver makes each retrace, for its question of how much sound is queued (ai_length): the
         // lengths it is answered with in turn, by its count of retraces modulo three, in bytes.
         uint32_t ai_lengths[3] = { 0x400, 0x440, 0x440 };
+        // Or the game's own answer by the count of retraces, where three lengths in turn can't make its average
+        // (Mario Party 3's driver picks between two sizes by how much is queued). Optional; wins over ai_lengths.
+        uint32_t (*ai_length_for)(uint32_t retraces) = nullptr;
 
         // A board's background loader's threads (its queue of finished pieces is the hooks', mp_netplay_loader_sent).
         std::vector<SpecThread> threads;

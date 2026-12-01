@@ -124,6 +124,14 @@ It holds no ROM and nothing made from one, and builds only as part of a game.
   abort prints a `Crash:` line to stderr with the signal, the address and the thread, then the native stack's frames
   (module and offset, for `addr2line` on the same build's binary), and dies of the same signal. It installs itself
   as the program starts; a game only compiles it. Nothing happens on Windows or in a browser.
+- `src/netplay/`: online play, lockstep between copies of one game over UDP (each copy steps the game on every
+  player's pads, a few frames late, and compares a hash of RDRAM). `core/` knows no game: the sessions, their
+  handshake, record and replay, the hash, snapshots and resyncs. `hudson.cpp` is the engine's side, the same in the
+  three games (the pad ring, the clocks the logic reads, the sound thread's retraces, the heaps and processes a
+  snapshot needs), told where each game keeps those by the game's `mp_netplay::GameSpec` (`netplay.h`).
+  `online_screens.cpp` and `online_tab.cpp` are the launcher's Online Play screens and the settings' Online tab,
+  `restart.cpp` starts the program again in its launcher when a party ends, and `off.cpp` stands in for all of it in a
+  build without netplay (`MP_NETPLAY` off). `netplay.cmake` builds it into a game.
 - `tools/gen_syms.py`: writes a game's `syms/` (the symbols N64Recomp reads) from its decompilation's ELF; the game's
   `tools/gen_syms.sh` runs it.
 
@@ -167,6 +175,16 @@ Anything else the games share comes here when a change needs it in more than one
 
   `HuPrcCall`, `HuPrcSleep`, `HuPrcTerminate`, `HuPrcCurrentGet`, `Process` and its fields, and the `EXEC_PROCESS_*`
   values have the same names in every game.
+- For netplay, the game's `CMakeLists.txt` includes `src/netplay/netplay.cmake` and calls
+  `mp_netplay_add(<target> <its GameSpec source>)`; that source (the game's `src/netplay/`) fills in a `GameSpec` with
+  the game's addresses and hands it to `mp_netplay::init` from its main, which also opens Online Play from its
+  launcher. Its `us.toml` hooks `hudson.cpp`'s functions where the engine's code is in that game (the pad ring's fill
+  and drain, the VI handler, the scheduler's sound thread, the sound driver's thread, its start of a tune and its
+  sizing of samples, RequestSIFunction's wait, a board's background loader, and each `osGetCount` a minigame seeds
+  its random numbers with); Mario Party 1's `docs/netplay.md` says what each is for. The game's
+  `src/game/recomp_api.cpp` keeps the overlays loaded (`mp_overlays_loaded`, `mp_overlays_reload`, for a snapshot)
+  and answers `mp_play_aspect_ratio`, 16:9 during a session, which its patches use for what they write into the game's
+  memory.
 - The game's `patches/syms.ld` has the natives (`docs/processes.md`, and `src/hud.cpp`'s `recomp_hud_widest`), and its
   `patches/survey.c` a `survey_tick`, which the scheduler calls once a frame.
 - The game's `us.toml` hooks the sprite manager (with each sprite's width and place on the screen, from its own layout

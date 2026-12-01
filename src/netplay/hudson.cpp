@@ -585,13 +585,16 @@ extern "C" void mp_netplay_audio_wait(uint8_t* rdram) {
 
 // The hook after the sound driver's thread asks how much sound is still queued to play, from which it works out how
 // many samples to make next. A computer's queue empties as its sound card plays it, in real time; during a session the
-// answer is one of spec.ai_lengths by the sound driver's count of retraces, which makes the samples a retrace averages
-// at 32 kHz and 60 retraces a second.
+// answer is one of spec.ai_lengths (or the game's spec.ai_length_for) by the sound driver's count of retraces, which
+// makes the samples a retrace averages at 32 kHz and 60 retraces a second.
 extern "C" gpr mp_netplay_ai_length(uint8_t* rdram, gpr length) {
     if (!netplay::active() || spec.audio_retraces == 0) {
         return length;
     }
     uint32_t retraces = read_word(rdram, spec.audio_retraces);
+    if (spec.ai_length_for != nullptr) {
+        return (int32_t)spec.ai_length_for(retraces);
+    }
     return (int32_t)spec.ai_lengths[retraces % 3];
 }
 
